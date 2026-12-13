@@ -30,6 +30,10 @@ mxf = ["dep:chrono"]
 mpegts = []
 # Sierra VMD (Video and Music Data) demuxer (`craft_media::vmd`).
 vmd = []
+# The recording metadata Insta360 writes behind the MP4 of its `.insv` originals and `.lrv` proxies
+# (`craft_media::insta360`): lens calibration, inertial samples, frame counts and preview image. The
+# frame count and preview live in the file's MP4 boxes, so this needs the box reader too.
+insta360 = ["bitstream", "isobmff", "dep:chrono", "dep:thiserror"]
 # Ogg demuxer (Ogg Opus and Vorbis mapping, `craft_media::ogg`).
 ogg = []
 # Serialize and Deserialize for `Container`, `CodecId`, `CodecParams`, `PcmFormat` and

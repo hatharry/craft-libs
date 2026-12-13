@@ -3,7 +3,8 @@
 Media containers and bit-level I/O for the Craft apps: an MSB-first bit reader and writer,
 clean-room ISO BMFF (MP4), QuickTime (MOV), Matroska (MKV, WebM), MXF and AVI demuxers and muxers,
 an MPEG-2 Systems (transport and program stream) demuxer and transport stream muxer, and Ogg and
-Sierra VMD demuxers, written from the public specifications. No `unsafe`, no panics on malformed
+Sierra VMD demuxers, written from the public specifications, plus a reader for the metadata an action camera
+writes after its MP4 (`insta360`). No `unsafe`, no panics on malformed
 input, builds for `wasm32-unknown-unknown`. Dependencies: `thiserror` (for `isobmff`), `chrono`
 (for `mxf`), `serde` (optional).
 
@@ -24,11 +25,14 @@ that codec crates use to describe a file and configure a decoder.
 | `bink` | `craft_media::bink` | none |
 | `mxf` | `craft_media::mxf` | `chrono` |
 | `mpegts` | `craft_media::mpegts` | none |
+| `insta360` | `craft_media::insta360` | `bitstream`, `isobmff`, `chrono`, `thiserror` |
 | `vmd` | `craft_media::vmd` | none |
 | (none) | `Container`, `CodecId`, `CodecParams`, `PcmFormat`, `xiph_lace`, `ByteSource`, `ReadSeekSource`, `craft_media::interleave`, `craft_media::timing`, `craft_media::dolby_vision` | none |
 | `serde` | `Serialize`/`Deserialize` on `Container`, `CodecId`, `CodecParams`, `PcmFormat` and `DolbyVisionSummary` | `serde` |
 
-`default = ["isobmff"]`, so `bitstream` and `isobmff` build. `matroska` is opt-in: it is about as
+`default = ["isobmff"]`, so `bitstream` and `isobmff` build. `insta360` is opt-in and depends on
+`isobmff`, because a camera's `.insv` is an MP4 file with a metadata trailer of its own: the module reads that
+trailer, and needs no SDK. `matroska` is opt-in: it is about as
 much code as `isobmff`, and most users of MP4/MOV (LightCraft, FigCraft, SoundCraft, EffectCraft)
 do not read Matroska. `ogg`, `avi`, `bink`, `mxf`, `mpegts` and `vmd` are opt-in as well. The features are independent.
 

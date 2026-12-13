@@ -4,6 +4,9 @@
 //!
 //! - `bitstream` (feature `bitstream`): MSB-first bit reader and writer, Exp-Golomb codes,
 //!   emulation-prevention escaping and NAL unit splitting.
+//! - `insta360` (feature `insta360`, enables `isobmff`): the recording metadata Insta360 writes behind the
+//!   MP4 of its `.insv` originals and `.lrv` proxies — what lens calibration, motion samples, sizes, frame
+//!   counts and a preview a file carries, without the vendor's SDK.
 //! - `isobmff` (feature `isobmff`, enables `bitstream`): a clean-room ISO BMFF (MP4) and
 //!   QuickTime (MOV) demuxer and muxer, and a box reader for other ISO BMFF formats.
 //! - `matroska` (feature `matroska`): a clean-room Matroska (MKV) and WebM demuxer and muxer.
@@ -25,7 +28,8 @@
 //! - `FileReader` (native): a pooled file `ByteSource` so many clips can be open without holding a
 //!   descriptor each.
 //!
-//! `bitstream` and `isobmff` are on by default; `matroska`, `ogg`, `avi`, `bink`, `mxf`, `mpegts` and `vmd` are opt-in. A crate that needs
+//! `bitstream` and `isobmff` are on by default; `insta360`, `matroska`, `ogg`, `avi`, `bink`, `mxf`, `mpegts`
+//! and `vmd` are opt-in. A crate that needs
 //! only bit I/O uses `default-features = false, features = ["bitstream"]`.
 
 #[cfg(feature = "avi")]
@@ -38,6 +42,8 @@ pub mod dolby_vision;
 #[cfg(not(target_arch = "wasm32"))]
 mod file;
 mod id;
+#[cfg(feature = "insta360")]
+pub mod insta360;
 pub mod interleave;
 #[cfg(feature = "isobmff")]
 pub mod isobmff;

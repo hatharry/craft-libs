@@ -10,6 +10,8 @@ mod fragment_cut;
 mod fuzz;
 #[cfg(feature = "matroska")]
 mod fuzz_matroska;
+#[cfg(feature = "insta360")]
+mod insta360;
 #[cfg(feature = "mpegts")]
 mod mpegts_mux;
 #[cfg(feature = "mpegts")]
