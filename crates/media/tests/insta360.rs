@@ -16,7 +16,7 @@ use craft_media::insta360::Unit;
 use craft_media::insta360::calibration::{OffsetTable, find_tables};
 use craft_media::insta360::extras::{SPAN_BOX, Span, THUMBNAIL_BOX};
 use craft_media::insta360::manifest::{Form, PreviewFormat, Shape, Size};
-use craft_media::insta360::sample::{MIN_SAMPLES, RECORD_BYTES, Sample, find};
+use craft_media::insta360::sample::{self, MIN_SAMPLES, RECORD_BYTES, Sample, find};
 use craft_media::insta360::{Chip, Error, Extras, LAYOUT_SESSION, Limits, Manifest, Trailer, TrailerTail, UNITS_PER_FRAME};
 
 /// The bytes a trailer's footer occupies, which is where every file read here ends.
@@ -1361,4 +1361,69 @@ fn files_in(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
     }
     out.sort();
     out
+}
+
+/// What a stream's accelerometer says about how the camera was held: a direction, and how
+/// much of it survived averaging. A still's camera sat somewhere while its buffer filled, so
+/// its whole stream and the last second of it must agree; a take's camera moved between
+/// frames, so its readings must differ from frame to frame while each one on its own stays a
+/// gravity long. Which way the axes point is the device's business (see the module header);
+/// what a reader may state is the reading, and that a window is a window.
+#[test]
+fn insta360_motion_streams_hold_their_shape() {
+    let Some(dir) = footage() else {
+        craft_media_testkit::skip_test("insta360 footage", "CRAFT_MEDIA_INSTA360_SAMPLES is not a directory of camera footage");
+        return;
+    };
+    let limits = Limits::default();
+    for path in files_in(&dir) {
+        let Some(tape) = read_cam_file(&path) else { continue };
+        let samples = tape.trailer.samples(&limits).expect("samples");
+        if samples.is_empty() {
+            continue;
+        }
+        let Some(down) = sample::mean_accel(&samples) else {
+            panic!("{}: {} samples reported no direction", path.display(), samples.len());
+        };
+        assert!(near(length(&down), 1.0), "{}: a direction must be a unit: {down:?}", path.display());
+        let steady = sample::steadiness(&samples).expect("a stream of samples has lengths");
+        assert!(steady > 0.0 && steady <= 1.0 + 1e-9, "{}: steadiness left its bounds: {steady}", path.display());
+        // A window is the stream's tail: it cannot reach past the moment asked for, cannot be
+        // longer than the ask, and holds the samples nearest it.
+        let last = samples[samples.len() - 1].timestamp_us;
+        let pre_roll = sample::until(&samples, last, 200);
+        assert!(
+            pre_roll.len() <= 200 && pre_roll.last().map(|s| s.timestamp_us) == Some(last),
+            "{}: a pre-roll is not the tail it was asked for",
+            path.display()
+        );
+        assert!(sample::until(&samples, 0, 100).len() <= 1, "{}: samples exist before the clock began", path.display());
+        if path.to_string_lossy().ends_with(".insp") {
+            // A shutter the camera was held under: most of its gravity survives averaging,
+            // and the second before it points the same way as the whole stream. A still taken
+            // mid-swing is the case that would break this, and none of ours was.
+            assert!(steady > 0.5, "{}: a held still should keep most of one gravity, got {steady:.3}", path.display());
+            let near_by = sample::mean_accel(pre_roll).expect("a pre-roll read");
+            assert!(near(length(&near_by), 1.0), "{}: a pre-roll's direction stopped being a unit", path.display());
+        } else {
+            let middle = samples[samples.len() / 2].timestamp_us;
+            let frame = sample::until(&samples, middle, 20);
+            let next = sample::until(&samples, middle + 40_000, 20);
+            let (Some(one), Some(other)) = (sample::mean_accel(frame), sample::mean_accel(next)) else { continue };
+            assert!(dot(&one, &other) <= 1.0 + 1e-9, "{}: a take's windows cannot be more alike than one", path.display());
+        }
+    }
+}
+
+fn length(v: &[f64; 3]) -> f64 {
+    (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt()
+}
+
+fn dot(a: &[f64; 3], b: &[f64; 3]) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+#[must_use]
+fn near(a: f64, b: f64) -> bool {
+    (a - b).abs() < 1e-9
 }

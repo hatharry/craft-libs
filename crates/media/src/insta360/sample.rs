@@ -170,3 +170,66 @@ impl Run {
         }
     }
 }
+
+/// The mean of a stream's accelerometer readings, as a direction: which way the camera's
+/// own down was, in the sensor's axes.
+///
+/// A camera held in one attitude feels exactly one gravity along whichever way is down, so
+/// its samples average to a vector of that size pointing there; `Sample::accel_g`'s
+/// arithmetic is not needed, because a direction is the same whatever range the chip was
+/// fitted to. `None` when the stream read nothing at all, which is an answer rather than an
+/// error. Which camera axis each sensor axis is stays a device detail, as the module header
+/// says: this states the reading, not the mounting.
+#[must_use]
+pub fn mean_accel(samples: &[Sample]) -> Option<[f64; 3]> {
+    let mut sum = [0.0f64; 3];
+    for sample in samples {
+        for (axis, total) in sum.iter_mut().enumerate() {
+            *total += f64::from(counts(sample.accel[axis]));
+        }
+    }
+    let long = (sum[0] * sum[0] + sum[1] * sum[1] + sum[2] * sum[2]).sqrt();
+    (long > 0.0).then(|| sum.map(|v| v / long))
+}
+
+/// How much of a stream's acceleration survived averaging: the mean's length over the mean
+/// of the samples' lengths, so 1.0 is a camera that kept one direction — held still, or
+/// turning about a vertical axis — while a carry that added to one axis and then another
+/// lands nearer nothing.
+///
+/// A levelling caller needs this with [`mean_accel`], because a tipped camera and a waved
+/// one otherwise look alike. `None` when the stream read nothing.
+#[must_use]
+pub fn steadiness(samples: &[Sample]) -> Option<f64> {
+    let mut mean_length = 0.0;
+    let mut sum = [0.0f64; 3];
+    for sample in samples {
+        let mut square = 0.0;
+        for (axis, total) in sum.iter_mut().enumerate() {
+            let v = f64::from(counts(sample.accel[axis]));
+            *total += v;
+            square += v * v;
+        }
+        mean_length += square.sqrt();
+    }
+    if samples.is_empty() || mean_length == 0.0 {
+        return None;
+    }
+    let count = samples.len() as f64;
+    let of_the_mean = (sum[0] * sum[0] + sum[1] * sum[1] + sum[2] * sum[2]).sqrt() / count;
+    Some(of_the_mean / (mean_length / count))
+}
+
+/// The samples at or before `until_us`, the most recent `max` of them: what a camera froze
+/// for one frame or one shutter.
+///
+/// A camera's buffer rolls, so for a still the readings that matter are the ones just
+/// before the shutter and everything older belongs to whatever the head was doing then; a
+/// stabiliser asking about one frame asks the same question at that frame's own timestamp.
+/// `samples` must be in the order the file wrote them, which is what [`Run::read`] and
+/// [`crate::insta360::trailer::Trailer::samples`] return.
+#[must_use]
+pub fn until(samples: &[Sample], until_us: u64, max: usize) -> &[Sample] {
+    let reach = samples.partition_point(|sample| sample.timestamp_us <= until_us);
+    &samples[reach.saturating_sub(max)..reach]
+}
