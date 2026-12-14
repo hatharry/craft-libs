@@ -233,3 +233,61 @@ pub fn until(samples: &[Sample], until_us: u64, max: usize) -> &[Sample] {
     let reach = samples.partition_point(|sample| sample.timestamp_us <= until_us);
     &samples[reach.saturating_sub(max)..reach]
 }
+
+/// How near a record's own direction has to be to count as agreeing with another: six degrees,
+/// inside the wobble a camera shows a sensor while it is standing still, outside the tilt a
+/// mount or a guard adds.
+pub const DOMINANT_WITHIN_RAD: f64 = 6.0_f64.to_radians();
+
+/// The direction a set of records mostly points, and the share of them that say so.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Dominant {
+    /// Unit length, in the sensor's own axes; which camera axis that is, no file states.
+    pub direction: [f64; 3],
+    /// The share of the records within [`DOMINANT_WITHIN_RAD`] of `direction`, from 0.0 to 1.0.
+    pub agreement: f64,
+}
+
+/// The direction most of `samples` agree on, and how many of them do.
+///
+/// A median per axis counts a record once instead of weighing it by how hard it was shoved, so
+/// it names the pose a camera was *held* at on a stream that spans two of them — set down and
+/// picked up, levelled then tipped — where [`mean_accel`] splits the difference into a direction
+/// the camera never pointed at all. `agreement` is the share of records within
+/// [`DOMINANT_WITHIN_RAD`] of it: 1.0 is a camera that kept one pose, while a head that was
+/// walked, or a buffer that spans two setups, says a fraction. A caller wanting an attitude
+/// rather than a guess has to know which of the two it was handed, which is why the two numbers
+/// travel together. `None` when the records point no way at all.
+#[must_use]
+pub fn dominant(samples: &[Sample]) -> Option<Dominant> {
+    if samples.is_empty() {
+        return None;
+    }
+    let mut direction = [0.0; 3];
+    for (axis, out) in direction.iter_mut().enumerate() {
+        let mut reads: Vec<f64> = samples.iter().map(|sample| f64::from(counts(sample.accel[axis]))).collect();
+        reads.sort_unstable_by(|a, b| a.total_cmp(b));
+        let mid = reads.len() / 2;
+        *out = if reads.len() % 2 == 1 { reads[mid] } else { (reads[mid - 1] + reads[mid]) / 2.0 };
+    }
+    let long = (direction[0] * direction[0] + direction[1] * direction[1] + direction[2] * direction[2]).sqrt();
+    if long == 0.0 {
+        return None;
+    }
+    let direction = direction.map(|v| v / long);
+    let mut within = 0usize;
+    for sample in samples {
+        let mut axes = [0.0; 3];
+        let mut square = 0.0;
+        for (axis, value) in axes.iter_mut().enumerate() {
+            let v = f64::from(counts(sample.accel[axis]));
+            *value = v;
+            square += v * v;
+        }
+        let this = square.sqrt().max(f64::EPSILON);
+        if axes.iter().zip(direction).map(|(a, d)| a / this * d).sum::<f64>() >= DOMINANT_WITHIN_RAD.cos() {
+            within += 1;
+        }
+    }
+    Some(Dominant { direction, agreement: within as f64 / samples.len() as f64 })
+}

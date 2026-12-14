@@ -1388,6 +1388,11 @@ fn insta360_motion_streams_hold_their_shape() {
         assert!(near(length(&down), 1.0), "{}: a direction must be a unit: {down:?}", path.display());
         let steady = sample::steadiness(&samples).expect("a stream of samples has lengths");
         assert!(steady > 0.0 && steady <= 1.0 + 1e-9, "{}: steadiness left its bounds: {steady}", path.display());
+        // And the pose most of the records agree on, which is what a levelling caller reads:
+        // a unit direction with a share of the stream behind it.
+        let held = sample::dominant(&samples).expect("a stream of samples points a way");
+        assert!(near(length(&held.direction), 1.0), "{}: a pose must be a unit: {:?}", path.display(), held.direction);
+        assert!(held.agreement > 0.0 && held.agreement <= 1.0 + 1e-9, "{}: agreement left its bounds: {}", path.display(), held.agreement);
         // A window is the stream's tail: it cannot reach past the moment asked for, cannot be
         // longer than the ask, and holds the samples nearest it.
         let last = samples[samples.len() - 1].timestamp_us;
@@ -1427,3 +1432,34 @@ fn dot(a: &[f64; 3], b: &[f64; 3]) -> f64 {
 fn near(a: f64, b: f64) -> bool {
     (a - b).abs() < 1e-9
 }
+
+#[test]
+fn insta360_a_dominant_pose_is_the_one_most_records_agree_on() {
+    // One camera held level for 2000 records and one held on end for 800: averaged, the stream
+    // points at a diagonal neither pose was; dominated, it names the pose that was held longer
+    // and says what share of the records agree — which is the whole reason a levelling caller
+    // can act on one file and refuse another.
+    let (level, tipped) = ([0x8000 - ONE_G, 0x8000, 0x8000], [0x8000, 0x8000 - ONE_G, 0x8000]);
+    let mixed: Vec<_> =
+        (0..2_800u64).map(|n| sample::Sample { timestamp_us: n * 1_000, accel: if n < 2_000 { level } else { tipped }, gyro: [0x8000; 3] }).collect();
+    let held = sample::dominant(&mixed).expect("records that point two ways still point mostly one");
+    assert!(near(held.direction[0], -1.0), "the longer pose should win, not the average of the two: {:?}", held.direction);
+    assert!(near(held.agreement, 2_000.0 / 2_800.0), "the share of records agreeing is not the share held: {}", held.agreement);
+    let blended = sample::mean_accel(&mixed).expect("a mean exists to compare with");
+    assert!(!near(blended[0], -1.0), "the test's two poses averaged to nothing: {blended:?}");
+
+    // A camera that never moved, which is what a still's pre-roll usually is: every record
+    // agrees, so the two estimators cannot disagree either.
+    let still: Vec<_> = (0..2_000u64).map(|n| sample::Sample { timestamp_us: n * 1_000, accel: level, gyro: [0x8000; 3] }).collect();
+    let one = sample::dominant(&still).expect("a camera held still points a way");
+    assert!(near(one.agreement, 1.0), "a stream that never moved should agree entirely: {}", one.agreement);
+    assert!(
+        near(one.direction[0], -1.0) && near(sample::mean_accel(&still).expect("one")[0], -1.0),
+        "a level camera read an axis it was not on: {:?}",
+        one.direction
+    );
+}
+
+/// Counts on the accelerometer's own scale that add up to one gravity: a chip ranged to 32 g
+/// spreads ±32.768 g over ±32768 counts.
+const ONE_G: u16 = 1_024;
